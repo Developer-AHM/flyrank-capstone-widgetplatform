@@ -82,3 +82,17 @@ AI assistant used: Claude. Entries are written per stage.
 
 **To verify later**
 - Why the bundle is immutable and must never be edited after release.
+
+## Stage 5: Public submissions and CORS
+
+**Where AI helped**
+- Drafted the submission service, route (size cap, manual JSON parse, preflight) and the widget submit code.
+- Explained CORS, preflight and why error responses need CORS headers.
+
+**What went wrong / what I learned**
+- Bumped the bundle to widget.v2.js instead of editing the immutable v1.
+- I missed one edit (the snippet still said v1); grep found it.
+- `cd site` failed because the folder didn't exist, so http.server served the whole project folder. I stopped it and now use `cd site && ... --bind 127.0.0.1`.
+
+**To verify later**
+- Behind a proxy, request.client.host may not be the visitor's real IP.

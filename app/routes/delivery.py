@@ -7,10 +7,10 @@ from app.services import widgets as service
 
 router = APIRouter(tags=["public delivery"])
 
-BUNDLE_PATH = Path(__file__).resolve().parent.parent / "static" / "widget.v1.js"
+BUNDLE_PATH = Path(__file__).resolve().parent.parent / "static" / "widget.v2.js"
 
 
-@router.get("/widget.v1.js", summary="Versioned widget script")
+@router.get("/widget.v2.js", summary="Versioned widget script")
 def widget_bundle():
     return Response(
         content=BUNDLE_PATH.read_bytes(),

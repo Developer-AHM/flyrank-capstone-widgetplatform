@@ -32,4 +32,4 @@ def get_public_config(widget_id):
 
 
 def build_snippet(widget_id):
-    return f'<script src="{config.PUBLIC_BASE_URL}/widget.v1.js?id={widget_id}"></script>'
+       return f'<script src="{config.PUBLIC_BASE_URL}/widget.v2.js?id={widget_id}"></script>'

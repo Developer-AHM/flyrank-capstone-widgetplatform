@@ -19,3 +19,9 @@ class WidgetIn(BaseModel):
     fields: list[FieldDef] = Field(default_factory=list, max_length=20)
     button_text: str = Field(default="Submit", min_length=1, max_length=40)
     display_options: dict = Field(default_factory=dict)
+
+class SubmissionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    widget_id: str = Field(min_length=1, max_length=40)
+    data: dict[str, str] = Field(max_length=20)

@@ -83,3 +83,10 @@ def get_public(widget_id):
             f"SELECT {PUBLIC_COLUMNS} FROM widgets WHERE id = %s",
             (widget_id,),
         ).fetchone()
+
+def get_for_submission(widget_id):
+    with db.connect() as conn:
+        return conn.execute(
+            "SELECT id, owner_id, fields FROM widgets WHERE id = %s",
+            (widget_id,),
+        ).fetchone()

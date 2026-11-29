@@ -45,3 +45,14 @@ unknown widget -> 404
 bundle: 200, application/javascript, cache-control: public, max-age=31536000, immutable
 snippet (owner): <script src="http://localhost:8000/widget.v1.js?id=w_..."></script>
 snippet without token -> 401
+
+## Requirement: Cross-origin submissions work (CORS + preflight) and widget renders on a second origin
+
+Setup: widget page served from http://localhost:5500, API on http://localhost:8000.
+Proof: docs/evidence/probe1-browser-cors.png. Network tab shows OPTIONS /submissions -> 204 (preflight), then POST /submissions -> 201.
+DB row: (paste the psql output here)
+
+## Requirement: Malformed and oversized payloads -> clean 4xx, never 500
+
+Command: `bash scripts/submission_test.sh`
+Output: preflight 204 with allow headers; valid 201; malformed JSON 400; oversized 413; unknown widget 404; 5 invalid-data cases 422; CORS header present on error responses; exactly 1 row stored.
