@@ -56,3 +56,14 @@ DB row: (paste the psql output here)
 
 Command: `bash scripts/submission_test.sh`
 Output: preflight 204 with allow headers; valid 201; malformed JSON 400; oversized 413; unknown widget 404; 5 invalid-data cases 422; CORS header present on error responses; exactly 1 row stored.
+
+## Requirement: Rate limiting (Probe 3) and honeypot (Probe 6)
+
+Command: `bash scripts/abuse_test.sh`
+Output:
+honeypot: status 201, rows stored 0
+burst: 201 x10 then 429 x5
+429 response: retry-after: 60, access-control-allow-origin: *, {"error":"Too many requests, slow down"}
+health/config during flood: 200
+stored rows: 10
+After waiting 61 seconds (rerun of the same script): the first 10 submissions returned 201 again, then 429 x5. The limit window reset, so normal traffic is served after a burst.

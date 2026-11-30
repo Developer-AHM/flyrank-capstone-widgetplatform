@@ -10,7 +10,10 @@ from app.services import submissions as service
 router = APIRouter(tags=["public submissions"])
 
 MAX_BODY_BYTES = 10_000
-CORS = {"Access-Control-Allow-Origin": "*"}
+CORS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Expose-Headers": "Retry-After",
+}
 
 
 def reply(status, body):
@@ -64,10 +67,19 @@ async def create_submission(request: Request):
         )
         return reply(422, {"error": f"Invalid submission: {problems}"})
 
+    if service.is_honeypot_hit(payload.data):
+        return reply(201, {"id": 0})
+
     ip = request.client.host if request.client else None
 
     try:
         row = service.submit(payload.widget_id, payload.data, ip)
+    except service.RateLimited as e:
+        return JSONResponse(
+            status_code=429,
+            content={"error": "Too many requests, slow down"},
+            headers={**CORS, "Retry-After": str(e.retry_after)},
+        )
     except service.UnknownWidget:
         return reply(404, {"error": "Widget not found"})
     except service.InvalidSubmission as e:

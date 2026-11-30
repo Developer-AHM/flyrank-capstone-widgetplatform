@@ -96,3 +96,14 @@ AI assistant used: Claude. Entries are written per stage.
 
 **To verify later**
 - Behind a proxy, request.client.host may not be the visitor's real IP.
+
+## Stage 6: Abuse protection
+
+**Where AI helped**
+- Drafted the fixed-window limiter (per IP and per widget), honeypot handling and the attack script.
+
+**What I learned / limitations**
+- Limiter is in memory: resets on restart and is not shared across servers. Redis would fix this.
+- Fixed windows allow a brief burst across a window boundary.
+- Honeypot returns a fake 201 so bots do not adapt.
+- request.client.host may be a proxy address in production.
