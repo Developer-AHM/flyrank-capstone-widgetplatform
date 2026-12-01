@@ -107,3 +107,14 @@ AI assistant used: Claude. Entries are written per stage.
 - Fixed windows allow a brief burst across a window boundary.
 - Honeypot returns a fake 201 so bots do not adapt.
 - request.client.host may be a proxy address in production.
+
+## Stage 7: Geo enrichment
+
+**Where AI helped**
+- Drafted the provider interface, fallback chain, mock providers with a switch, and the probe script.
+
+**What I learned / limitations**
+- enrich() catches every provider exception, so geo can never break a submission.
+- Private IPs are skipped in real mode to save free-tier quota.
+- The /_test route only works when GEO_MODE=mock; it should never be enabled in production.
+- Mock mode proves the chain deterministically; real APIs were not part of the proof.

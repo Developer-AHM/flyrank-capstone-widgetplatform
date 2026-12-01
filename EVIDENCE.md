@@ -67,3 +67,11 @@ burst: 201 x10 then 429 x5
 health/config during flood: 200
 stored rows: 10
 After waiting 61 seconds (rerun of the same script): the first 10 submissions returned 201 again, then 429 x5. The limit window reset, so normal traffic is served after a burst.
+
+## Requirement: Geo fallback chain (Probe 4)
+
+Command: `bash scripts/geo_test.sh` (GEO_MODE=mock)
+Output:
+1 both up: 23|Pakistan|Lahore|a
+2 A down, B up: 24|Pakistan|Karachi|b
+3 both down: status 201, 25|||none (stored without geo)

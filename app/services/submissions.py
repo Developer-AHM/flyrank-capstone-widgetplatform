@@ -4,6 +4,7 @@ from app.repositories import submissions as repo
 from app.repositories import widgets as widget_repo
 from app import config
 from app.services.ratelimit import FixedWindowLimiter
+from app.services import geo
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MAX_VALUE_LEN = 2000
@@ -65,4 +66,5 @@ def submit(widget_id, data, ip):
     if widget is None:
         raise UnknownWidget()
     cleaned = clean_data(widget["fields"], data)
-    return repo.create(widget["id"], widget["owner_id"], cleaned, ip)
+    enriched = geo.enrich(ip)
+    return repo.create(widget["id"], widget["owner_id"], cleaned, ip, enriched)
