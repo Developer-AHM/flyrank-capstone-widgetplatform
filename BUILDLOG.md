@@ -118,3 +118,13 @@ AI assistant used: Claude. Entries are written per stage.
 - Private IPs are skipped in real mode to save free-tier quota.
 - The /_test route only works when GEO_MODE=mock; it should never be enabled in production.
 - Mock mode proves the chain deterministically; real APIs were not part of the proof.
+
+## Stage 8: Side effects, retries, idempotency
+
+**Where AI helped**
+- Drafted the notifier with retries and an ALERT log, the idempotent insert, and the probe script.
+
+**What went wrong / what I learned**
+- I pasted the new submissions `create` into repositories/widgets.py, which broke widget creation (TypeError, 500). The traceback showed the wrong file. Fixed by restoring each function to its own repository.
+- I first blamed network/Supabase for the failures; the log proved otherwise. Read the traceback before guessing.
+- Limitations: BackgroundTasks jobs are lost if the process crashes (a real queue would fix this); a retried request still consumes rate limit and a geo lookup before the duplicate is detected.

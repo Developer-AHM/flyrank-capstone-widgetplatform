@@ -60,11 +60,14 @@ def clean_data(fields, data):
     return cleaned
 
 
-def submit(widget_id, data, ip):
+def submit(widget_id, data, ip, idempotency_key=None):
     check_rate_limits(ip, widget_id)
     widget = widget_repo.get_for_submission(widget_id)
     if widget is None:
         raise UnknownWidget()
     cleaned = clean_data(widget["fields"], data)
     enriched = geo.enrich(ip)
-    return repo.create(widget["id"], widget["owner_id"], cleaned, ip, enriched)
+    row, created = repo.create(
+        widget["id"], widget["owner_id"], cleaned, ip, enriched, idempotency_key
+    )
+    return row, created, widget["id"]

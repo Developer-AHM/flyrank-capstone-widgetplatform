@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException
 
 from app import config
-from app.services import geo
+from app.services import geo, notify
 
 router = APIRouter(prefix="/_test", tags=["test hooks (mock mode only)"])
 
@@ -19,3 +19,12 @@ def set_provider(provider: str, state: str):
         raise HTTPException(status_code=400, detail="use /geo/a|b/up|down")
     target.up = state == "up"
     return {"provider": provider, "up": target.up}
+
+
+@router.post("/notify/{state}")
+def set_notify(state: str):
+    require_mock()
+    if state not in ("ok", "fail"):
+        raise HTTPException(status_code=400, detail="use /notify/ok|fail")
+    notify.sender.fail = state == "fail"
+    return {"fail": notify.sender.fail}

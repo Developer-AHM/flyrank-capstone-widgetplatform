@@ -75,3 +75,12 @@ Output:
 1 both up: 23|Pakistan|Lahore|a
 2 A down, B up: 24|Pakistan|Karachi|b
 3 both down: status 201, 25|||none (stored without geo)
+
+## Requirement: Safe side effect (Probe 5) and idempotency
+
+Command: `bash scripts/sideeffects_test.sh`
+Output:
+1 notify forced to fail: {"id":26} -> 201, rows 1
+  uvicorn log: (paste the 3 failed attempts and the ALERT line)
+2 same Idempotency-Key twice: id 27 and id 27, rows 2 total
+3 different key: rows 3 total
