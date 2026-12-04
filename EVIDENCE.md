@@ -50,7 +50,7 @@ snippet without token -> 401
 
 Setup: widget page served from http://localhost:5500, API on http://localhost:8000.
 Proof: docs/evidence/probe1-browser-cors.png. Network tab shows OPTIONS /submissions -> 204 (preflight), then POST /submissions -> 201.
-DB row: (paste the psql output here)
+DB row: docker compose exec -T db psql -U postgres -d widgets -c "SELECT id, widget_id, data, ip FROM submissions WHERE data->>'email' IS NOT NULL ORDER BY id LIMIT 1"
 
 ## Requirement: Malformed and oversized payloads -> clean 4xx, never 500
 
@@ -81,6 +81,10 @@ Output:
 Command: `bash scripts/sideeffects_test.sh`
 Output:
 1 notify forced to fail: {"id":26} -> 201, rows 1
-  uvicorn log: (paste the 3 failed attempts and the ALERT line)
+  uvicorn log: (WARNING: notify attempt 1/3 failed for submission 26: mail server unreachable (forced)
+  WARNING: notify attempt 2/3 failed for submission 26: mail server unreachable (forced)
+  WARNING: notify attempt 3/3 failed for submission 26: mail server unreachable (forced)
+  ERROR: ALERT: notification permanently failed for submission 26
 2 same Idempotency-Key twice: id 27 and id 27, rows 2 total
 3 different key: rows 3 total
+
