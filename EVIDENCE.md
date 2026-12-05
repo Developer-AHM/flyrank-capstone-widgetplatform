@@ -88,3 +88,14 @@ Output:
 2 same Idempotency-Key twice: id 27 and id 27, rows 2 total
 3 different key: rows 3 total
 
+## Requirement: Dashboard API (Probe 1, visible via dashboard) with tenant isolation
+
+Command: `bash scripts/dashboard_test.sh`
+Output:
+1 no token: 401
+2 A lists filtered: total 3, items 2, limit 2
+3 A stats: per_widget [('Dash test', 3)], countries Pakistan 3 / Unknown 1
+4 B asks for A's widget: total 0, items 0
+5 limit=100000: 422
+6 page: 200
+Screenshot: docs/evidence/dashboard.png

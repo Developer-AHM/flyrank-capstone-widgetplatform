@@ -1,0 +1,79 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Owner dashboard</title>
+  <style>
+    body { font-family: sans-serif; margin: 2rem; max-width: 60rem; }
+    table { border-collapse: collapse; margin: 1rem 0; }
+    td, th { border: 1px solid #ccc; padding: 4px 8px; text-align: left; }
+    input { width: 28rem; }
+  </style>
+</head>
+<body>
+  <h1>Owner dashboard</h1>
+  <p>
+    <input id="token" type="password" placeholder="Paste your access token">
+    <button id="load">Load</button>
+  </p>
+  <p id="msg"></p>
+  <h2>Stats</h2>
+  <p id="total"></p>
+  <div id="stats"></div>
+  <h2>Submissions</h2>
+  <table id="subs"></table>
+
+  <script>
+    var msg = document.getElementById("msg");
+
+    function cell(tr, text, tag) {
+      var c = document.createElement(tag || "td");
+      c.textContent = text;
+      tr.appendChild(c);
+    }
+
+    function table(rows, headers) {
+      var t = document.createElement("table");
+      var h = document.createElement("tr");
+      headers.forEach(function (x) { cell(h, x, "th"); });
+      t.appendChild(h);
+      rows.forEach(function (r) {
+        var tr = document.createElement("tr");
+        r.forEach(function (x) { cell(tr, x); });
+        t.appendChild(tr);
+      });
+      return t;
+    }
+
+    function api(path, token) {
+      return fetch(path, { headers: { Authorization: "Bearer " + token } }).then(function (res) {
+        if (!res.ok) throw new Error(path + " returned " + res.status);
+        return res.json();
+      });
+    }
+
+    document.getElementById("load").addEventListener("click", function () {
+      var token = document.getElementById("token").value.trim();
+      msg.textContent = "Loading...";
+      Promise.all([api("/dashboard/stats", token), api("/dashboard/submissions?limit=50", token)])
+        .then(function (r) {
+          var s = r[0], list = r[1];
+          msg.textContent = "";
+          document.getElementById("total").textContent = "Total submissions: " + s.total;
+          var box = document.getElementById("stats");
+          box.replaceChildren(
+            table(s.per_widget.map(function (x) { return [x.title, x.widget_id, x.count]; }), ["Widget", "Id", "Count"]),
+            table(s.per_country.map(function (x) { return [x.country, x.count]; }), ["Country", "Count"]),
+            table(s.per_day.map(function (x) { return [x.day, x.count]; }), ["Day", "Count"])
+          );
+          var subs = document.getElementById("subs");
+          var rows = list.items.map(function (x) {
+            return [x.id, x.widget_id, JSON.stringify(x.data), x.country || "", x.city || "", x.created_at];
+          });
+          subs.replaceWith(Object.assign(table(rows, ["Id", "Widget", "Data", "Country", "City", "Created"]), { id: "subs" }));
+        })
+        .catch(function (e) { msg.textContent = "Failed: " + e.message; });
+    });
+  </script>
+</body>
+</html>

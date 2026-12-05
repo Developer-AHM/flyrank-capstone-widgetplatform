@@ -128,3 +128,13 @@ AI assistant used: Claude. Entries are written per stage.
 - I pasted the new submissions `create` into repositories/widgets.py, which broke widget creation (TypeError, 500). The traceback showed the wrong file. Fixed by restoring each function to its own repository.
 - I first blamed network/Supabase for the failures; the log proved otherwise. Read the traceback before guessing.
 - Limitations: BackgroundTasks jobs are lost if the process crashes (a real queue would fix this); a retried request still consumes rate limit and a geo lookup before the duplicate is detected.
+
+## Stage 9: Dashboard
+
+**Where AI helped**
+- Drafted the aggregation SQL, pagination, the service/routes and the static page.
+
+**What I learned**
+- First run returned 404 because dashboard was not registered in main.py yet; checking openapi.json showed it.
+- The page keeps the token in memory and uses textContent, never innerHTML, so stored submissions cannot run as HTML.
+- Limitation: no login UI; the owner pastes a token.
