@@ -1,101 +1,168 @@
-## Requirement: Real persistence, schema as migrations, right indexes
+# EVIDENCE
+
+One proof per requirement. Commands were run locally against the Docker Postgres database. `GEO_MODE=mock` is used for the geo proof (deterministic).
+
+## 1. Real persistence, schema as migrations, right indexes
 
 Command: `alembic upgrade head`
-Output: `Running upgrade -> 4efe1cb404f8, create widgets and submissions`
+```
+Running upgrade  -> 4efe1cb404f8, create widgets and submissions
+```
 
-Command: `\di` in psql
-Output: ix_widgets_owner, ix_submissions_widget_created, ix_submissions_owner_created, ux_submissions_idempotency present.
+Command: `\di` in psql. Indexes present: `ix_widgets_owner`, `ix_submissions_widget_created`, `ix_submissions_owner_created`, `ux_submissions_idempotency` (plus primary keys).
 
 Command: `alembic downgrade base && alembic upgrade head`
-Output: both ran cleanly (schema removed and rebuilt).
+Output: both ran cleanly (schema removed and rebuilt from one command).
 
-## Requirement: Multi-tenant isolation (data layer)
-
-Command: Python script creating a widget as owner A, then reading/listing/deleting as owner B.
-Output:
-A can get it: True
-B can get it: False
-A list size: 1 / B list size: 0
-B can delete it: False
-owner_id in body rejected: ValidationError
-
-## Requirement: Multi-tenant isolation + authenticated widget CRUD
+## 2. Authenticated CRUD and multi-tenant isolation
 
 Command: `bash scripts/isolation_test.sh`
-Output:
+```
 token lengths A/B: 944 947
-1 no token (401): 401
-2 owner reads (200): 200
-3 other tenant reads (404): 404
-4 B lists (200): 200   body: []
-5 B updates A's (404): 404
-6 B deletes A's (404): 404
-7 smuggled owner_id (422): 422
-8 A deletes own (204): 204
+1 no token            (401): 401
+2 owner reads         (200): 200
+3 other tenant reads  (404): 404
+4 B lists             (200): 200   body: []
+5 B updates A's       (404): 404
+6 B deletes A's       (404): 404
+7 smuggled owner_id   (422): 422
+8 A deletes own       (204): 204
+```
+Data-layer proof (Python script, owners A and B): `B can get it: False`, `B list size: 0`, `B can delete it: False`, `owner_id in body rejected: ValidationError`.
 
-## Requirement: Fast, cached widget delivery
+## 3. Embed snippet and fast, cached widget delivery
 
-Command: `bash scripts/delivery_test.sh` (3 consecutive runs, all passing)
-Output (one run):
-config headers: 200, cache-control: public, max-age=60, etag: "w_..-v1", access-control-allow-origin: *
+Command: `bash scripts/delivery_test.sh`
+```
+snippet (owner): <script src="http://localhost:8000/widget.v2.js?id=w_f9e15555b4"></script>
+snippet without token: 401
+config headers: 200, etag: "w_f9e15555b4-v1", cache-control: public, max-age=60, access-control-allow-origin: *
 config body: no owner_id
-same ETag -> 304
-after PUT edit, old ETag -> 200
-unknown widget -> 404
-bundle: 200, application/javascript, cache-control: public, max-age=31536000, immutable
-snippet (owner): <script src="http://localhost:8000/widget.v1.js?id=w_..."></script>
-snippet without token -> 401
+same ETag: 304
+after PUT edit, old ETag: 200
+unknown widget: 404
+bundle (/widget.v2.js): 200, content-type: application/javascript, cache-control: public, max-age=31536000, immutable
+```
 
-## Requirement: Cross-origin submissions work (CORS + preflight) and widget renders on a second origin
+## 4. Cross-origin submission works (Probe 1)
 
-Setup: widget page served from http://localhost:5500, API on http://localhost:8000.
-Proof: docs/evidence/probe1-browser-cors.png. Network tab shows OPTIONS /submissions -> 204 (preflight), then POST /submissions -> 201.
-DB row: docker compose exec -T db psql -U postgres -d widgets -c "SELECT id, widget_id, data, ip FROM submissions WHERE data->>'email' IS NOT NULL ORDER BY id LIMIT 1"
+Setup: customer page served from `http://localhost:5500`, API on `http://localhost:8000`.
+Proof: `docs/evidence/probe1-browser-cors.png`. The Network tab shows `OPTIONS /submissions` -> 204 (preflight), then `POST /submissions` -> 201.
 
-## Requirement: Malformed and oversized payloads -> clean 4xx, never 500
+Stored row (submission made from the page on port 5500):
+
+Command: `docker compose exec -T db psql -U postgres -d widgets -c "SELECT id, widget_id, data, ip FROM submissions ORDER BY id DESC LIMIT 1"`
+```
+ id |  widget_id   |                         data                         |    ip
+----+--------------+------------------------------------------------------+-----------
+ 36 | w_d8408ab4f2 | {"email": "visitor@example.com", "message": "hello"} | 127.0.0.1
+(1 row)
+```
+
+Visible through the dashboard API: see section 10.
+
+## 5. Malformed and oversized payloads give clean 4xx, never 500 (Probe 2)
 
 Command: `bash scripts/submission_test.sh`
-Output: preflight 204 with allow headers; valid 201; malformed JSON 400; oversized 413; unknown widget 404; 5 invalid-data cases 422; CORS header present on error responses; exactly 1 row stored.
+```
+1 preflight: 204 with allow-origin, allow-methods, allow-headers, max-age
+2 valid submission: {"id":1} -> 201
+3 malformed JSON: 400
+4 oversized: 413
+5 unknown widget: 404
+6 required field missing: 422
+7 bad email: 422
+8 unknown field: 422
+9 non-text value: 422
+10 extra top-level key (owner_id): 422
+11 error responses carry access-control-allow-origin: *
+12 rows stored: 1 (only the valid one)
+```
 
-## Requirement: Rate limiting (Probe 3) and honeypot (Probe 6)
+## 6. Rate limiting (Probe 3) and honeypot (Probe 6)
 
 Command: `bash scripts/abuse_test.sh`
-Output:
+```
 honeypot: status 201, rows stored 0
-burst: 201 x10 then 429 x5
+burst of 15: 201 x10, then 429 x5
 429 response: retry-after: 60, access-control-allow-origin: *, {"error":"Too many requests, slow down"}
-health/config during flood: 200
+health: 200, config: 200 (service stays up during the flood)
 stored rows: 10
-After waiting 61 seconds (rerun of the same script): the first 10 submissions returned 201 again, then 429 x5. The limit window reset, so normal traffic is served after a burst.
+```
+Recovery: after waiting 61 seconds the same script was run again and the first 10 submissions returned 201 again, then 429 x5. The window reset, so normal traffic is served after a burst. Unit test `test_blocks_after_limit_and_recovers_after_window` proves the same with a fake clock.
 
-## Requirement: Geo fallback chain (Probe 4)
+## 7. Geo fallback chain (Probe 4)
 
 Command: `bash scripts/geo_test.sh` (GEO_MODE=mock)
-Output:
-1 both up: 23|Pakistan|Lahore|a
-2 A down, B up: 24|Pakistan|Karachi|b
-3 both down: status 201, 25|||none (stored without geo)
+```
+1 both up:        23|Pakistan|Lahore|a
+2 A down, B up:   24|Pakistan|Karachi|b
+3 both down:      status 201, 25|||none   (stored without geo)
+```
 
-## Requirement: Safe side effect (Probe 5) and idempotency
+## 8. Safe side effect (Probe 5), idempotency, background job with retries
 
 Command: `bash scripts/sideeffects_test.sh`
-Output:
+```
 1 notify forced to fail: {"id":26} -> 201, rows 1
-  uvicorn log: (WARNING: notify attempt 1/3 failed for submission 26: mail server unreachable (forced)
-  WARNING: notify attempt 2/3 failed for submission 26: mail server unreachable (forced)
-  WARNING: notify attempt 3/3 failed for submission 26: mail server unreachable (forced)
-  ERROR: ALERT: notification permanently failed for submission 26
 2 same Idempotency-Key twice: id 27 and id 27, rows 2 total
 3 different key: rows 3 total
+```
 
-## Requirement: Dashboard API (Probe 1, visible via dashboard) with tenant isolation
+API log during check 1 (retries with backoff, run as a background task):
+```
+WARNING:  notify attempt 1/3 failed for submission 26: mail server unreachable (forced)
+WARNING:  notify attempt 2/3 failed for submission 26: mail server unreachable (forced)
+WARNING:  notify attempt 3/3 failed for submission 26: mail server unreachable (forced)
+```
+
+Failure alert (captured from the automated test, which forces the same failure):
+
+Command: `python -m pytest tests/test_notify.py -q -s -o log_cli=true -o log_cli_level=INFO`
+```
+WARNING  uvicorn.error:notify.py:30 notify attempt 1/3 failed for submission 26: mail server unreachable (forced)
+WARNING  uvicorn.error:notify.py:30 notify attempt 2/3 failed for submission 26: mail server unreachable (forced)
+WARNING  uvicorn.error:notify.py:30 notify attempt 3/3 failed for submission 26: mail server unreachable (forced)
+ERROR    uvicorn.error:notify.py:34 ALERT: notification permanently failed for submission 26
+PASSED
+1 passed in 0.03s
+```
+The test also asserts the backoff schedule (1s then 2s) and that the function never raises.
+
+## 9. Automated tests
+
+Command: `python -m pytest -q`
+```
+17 passed, 1 warning in 1.67s
+```
+Covers: CORS preflight, malformed JSON (400), oversized (413), wrong shape (422), honeypot fake success, geo fallback and all-down degrade, private IPs skipped, notifier retry schedule and ALERT, rate limiter recovery, field validation.
+
+## 10. Dashboard API with tenant isolation
 
 Command: `bash scripts/dashboard_test.sh`
-Output:
+```
 1 no token: 401
 2 A lists filtered: total 3, items 2, limit 2
 3 A stats: per_widget [('Dash test', 3)], countries Pakistan 3 / Unknown 1
 4 B asks for A's widget: total 0, items 0
 5 limit=100000: 422
 6 page: 200
-Screenshot: docs/evidence/dashboard.png
+```
+Screenshot: `docs/evidence/dashboard.png`.
+
+## 11. Layered architecture
+
+PENDING. Run `find app -type f | sort` and paste the output. Rule to state: routes handle HTTP only, services hold logic, repositories are the only code that touches Postgres.
+
+## 12. Secrets clean
+
+PENDING. Run these and paste the output (both should print nothing):
+```
+git log --all --full-history -- .env
+git ls-files | grep -E "^\.env$"
+```
+`.env.example` is committed with placeholders only.
+
+## 13. Clean-clone run
+
+PENDING. Part D: clone the repo into a new folder, copy `.env.example` to `.env`, run `docker compose up`, and paste the result.

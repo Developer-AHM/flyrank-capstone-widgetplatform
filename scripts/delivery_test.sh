@@ -39,6 +39,6 @@ echo; echo "== 7 unknown widget (expect 404)"
 curl -s -o /dev/null -w "%{http_code}\n" $BASE/widgets/w_doesnotexist/config
 
 echo; echo "== 8 bundle headers"
-curl -s -D - -o /dev/null $BASE/widget.v1.js | grep -i -E "^HTTP|content-type|cache-control"
+curl -s -D - -o /dev/null $BASE/widget.v2.js | grep -i -E "^HTTP|content-type|cache-control"
 
 curl -s -o /dev/null -X DELETE $BASE/widgets/$WID -H "$AUTH"
