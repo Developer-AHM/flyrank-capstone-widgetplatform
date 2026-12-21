@@ -1,0 +1,40 @@
+name: flyrank-capstone-widgetplatform
+description: Embeddable widget and lead-capture platform (FastAPI, Postgres, Supabase Auth)
+
+run: docker compose up --build
+seed: docker compose exec api python -m scripts.seed
+test: python -m pytest -q
+
+base_url: http://localhost:8000
+
+env:
+  copy: cp .env.example .env
+  required_edits:
+    - SUPABASE_URL
+    - SUPABASE_KEY
+    - POSTGRES_PASSWORD
+
+endpoints:
+  - method: GET
+    path: /health
+  - method: GET
+    path: /widgets/{widget_id}/config
+  - method: GET
+    path: /widget.v2.js
+  - method: OPTIONS
+    path: /submissions
+  - method: POST
+    path: /submissions
+  - method: GET
+    path: /dashboard/submissions
+    auth: bearer
+  - method: GET
+    path: /dashboard/stats
+    auth: bearer
+  - method: POST
+    path: /widgets
+    auth: bearer
+
+notes: >
+  Owner routes require a Supabase access token (Authorization: Bearer).
+  GEO_MODE=mock is the default in compose. The /_test/* routes exist only in mock mode.
