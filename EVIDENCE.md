@@ -1,168 +1,193 @@
-# EVIDENCE
+# Embeddable Widget & Lead-Capture Platform
 
-One proof per requirement. Commands were run locally against the Docker Postgres database. `GEO_MODE=mock` is used for the geo proof (deterministic).
+A backend where a customer defines a widget (signup form, contact form, call to action), pastes one `<script>` line into any website, and safely collects what visitors submit. Submissions are validated, rate limited, spam filtered, enriched with location data, stored, and shown in an owner dashboard.
 
-## 1. Real persistence, schema as migrations, right indexes
+Capstone project for the FlyRank Backend internship. Stack: Python 3.12, FastAPI, PostgreSQL, Alembic migrations, Supabase Auth, Docker Compose.
 
-Command: `alembic upgrade head`
+## How it works
+
+Three request paths, kept separate:
+
+1. **Owner (authenticated):** creates and manages widgets, gets the embed snippet, reads the dashboard.
+2. **Customer website (any origin, public):** loads the cached `widget.v2.js` bundle, which fetches the widget's config and draws the form.
+3. **Visitor (public, CORS, protected):** submits the form to `POST /submissions`.
+
+## Architecture
+
 ```
-Running upgrade  -> 4efe1cb404f8, create widgets and submissions
-```
-
-Command: `\di` in psql. Indexes present: `ix_widgets_owner`, `ix_submissions_widget_created`, `ix_submissions_owner_created`, `ux_submissions_idempotency` (plus primary keys).
-
-Command: `alembic downgrade base && alembic upgrade head`
-Output: both ran cleanly (schema removed and rebuilt from one command).
-
-## 2. Authenticated CRUD and multi-tenant isolation
-
-Command: `bash scripts/isolation_test.sh`
-```
-token lengths A/B: 944 947
-1 no token            (401): 401
-2 owner reads         (200): 200
-3 other tenant reads  (404): 404
-4 B lists             (200): 200   body: []
-5 B updates A's       (404): 404
-6 B deletes A's       (404): 404
-7 smuggled owner_id   (422): 422
-8 A deletes own       (204): 204
-```
-Data-layer proof (Python script, owners A and B): `B can get it: False`, `B list size: 0`, `B can delete it: False`, `owner_id in body rejected: ValidationError`.
-
-## 3. Embed snippet and fast, cached widget delivery
-
-Command: `bash scripts/delivery_test.sh`
-```
-snippet (owner): <script src="http://localhost:8000/widget.v2.js?id=w_f9e15555b4"></script>
-snippet without token: 401
-config headers: 200, etag: "w_f9e15555b4-v1", cache-control: public, max-age=60, access-control-allow-origin: *
-config body: no owner_id
-same ETag: 304
-after PUT edit, old ETag: 200
-unknown widget: 404
-bundle (/widget.v2.js): 200, content-type: application/javascript, cache-control: public, max-age=31536000, immutable
+ Owner (Supabase JWT)          Customer website (any origin)            Visitor
+        |                                   |                              |
+        |                       <script src=".../widget.v2.js?id=w_..">    |
+        |                                   |                              |
+ /widgets (CRUD, snippet)          GET /widgets/{id}/config        POST /submissions
+ /dashboard/*                      (public, ETag, max-age=60)      (public, CORS)
+        |                                   |                              |
+        +-----------------------------------+------------------------------+
+                                            |
+                 routes/        HTTP only: parse, status codes, CORS headers
+                                            |
+                 services/      rules: validation, rate limit, honeypot,
+                                geo fallback chain, notifications
+                                            |
+                 repositories/  SQL only (parameterized), tenant filters
+                                            |
+                                       PostgreSQL
+                                (widgets, submissions)
 ```
 
-## 4. Cross-origin submission works (Probe 1)
+Submission pipeline inside `POST /submissions`:
 
-Setup: customer page served from `http://localhost:5500`, API on `http://localhost:8000`.
-Proof: `docs/evidence/probe1-browser-cors.png`. The Network tab shows `OPTIONS /submissions` -> 204 (preflight), then `POST /submissions` -> 201.
-
-Stored row (submission made from the page on port 5500):
-
-Command: `docker compose exec -T db psql -U postgres -d widgets -c "SELECT id, widget_id, data, ip FROM submissions ORDER BY id DESC LIMIT 1"`
 ```
- id |  widget_id   |                         data                         |    ip
-----+--------------+------------------------------------------------------+-----------
- 36 | w_d8408ab4f2 | {"email": "visitor@example.com", "message": "hello"} | 127.0.0.1
-(1 row)
+size check -> parse JSON -> validate shape -> honeypot -> rate limit (IP, widget)
+  -> validate against the widget's fields -> geo lookup (A, then B, else none)
+  -> store (idempotent) -> response sent -> background notification (retries, alert)
 ```
 
-Visible through the dashboard API: see section 10.
+Rule: routes never write SQL, repositories never raise HTTP errors, services never see request objects.
 
-## 5. Malformed and oversized payloads give clean 4xx, never 500 (Probe 2)
+## Run it
 
-Command: `bash scripts/submission_test.sh`
-```
-1 preflight: 204 with allow-origin, allow-methods, allow-headers, max-age
-2 valid submission: {"id":1} -> 201
-3 malformed JSON: 400
-4 oversized: 413
-5 unknown widget: 404
-6 required field missing: 422
-7 bad email: 422
-8 unknown field: 422
-9 non-text value: 422
-10 extra top-level key (owner_id): 422
-11 error responses carry access-control-allow-origin: *
-12 rows stored: 1 (only the valid one)
+Prerequisites: Docker with Compose, and a free [Supabase](https://supabase.com) project. In the Supabase dashboard, go to Authentication, Sign In / Providers, Email, and turn **Confirm email** off for local testing.
+
+```bash
+git clone https://github.com/Developer-AHM/flyrank-capstone-widgetplatform.git
+cd flyrank-capstone-widgetplatform
+cp .env.example .env
 ```
 
-## 6. Rate limiting (Probe 3) and honeypot (Probe 6)
+Edit `.env`: set `SUPABASE_URL` and `SUPABASE_KEY` (the **anon** key from Project Settings, API; never use the `service_role` key), and pick a `POSTGRES_PASSWORD`. Use the same password inside `DATABASE_URL`.
 
-Command: `bash scripts/abuse_test.sh`
-```
-honeypot: status 201, rows stored 0
-burst of 15: 201 x10, then 429 x5
-429 response: retry-after: 60, access-control-allow-origin: *, {"error":"Too many requests, slow down"}
-health: 200, config: 200 (service stays up during the flood)
-stored rows: 10
-```
-Recovery: after waiting 61 seconds the same script was run again and the first 10 submissions returned 201 again, then 429 x5. The window reset, so normal traffic is served after a burst. Unit test `test_blocks_after_limit_and_recovers_after_window` proves the same with a fake clock.
-
-## 7. Geo fallback chain (Probe 4)
-
-Command: `bash scripts/geo_test.sh` (GEO_MODE=mock)
-```
-1 both up:        23|Pakistan|Lahore|a
-2 A down, B up:   24|Pakistan|Karachi|b
-3 both down:      status 201, 25|||none   (stored without geo)
+```bash
+docker compose up --build
 ```
 
-## 8. Safe side effect (Probe 5), idempotency, background job with retries
+This builds the API, starts Postgres, applies the migrations automatically, and serves the API at `http://localhost:8000` (interactive docs at `/docs`). Postgres is published on host port 5433.
 
-Command: `bash scripts/sideeffects_test.sh`
+### Create an owner and get a token
+
+This API verifies Supabase tokens; Supabase itself handles sign up and login.
+
+```bash
+set -a; source .env; set +a
+
+curl -s -X POST "$SUPABASE_URL/auth/v1/signup" \
+  -H "apikey: $SUPABASE_KEY" -H "Content-Type: application/json" \
+  -d '{"email":"you@gmail.com","password":"choose-a-password"}'
+
+curl -s -X POST "$SUPABASE_URL/auth/v1/token?grant_type=password" \
+  -H "apikey: $SUPABASE_KEY" -H "Content-Type: application/json" \
+  -d '{"email":"you@gmail.com","password":"choose-a-password"}'
 ```
-1 notify forced to fail: {"id":26} -> 201, rows 1
-2 same Idempotency-Key twice: id 27 and id 27, rows 2 total
-3 different key: rows 3 total
+
+Supabase rejects obviously fake domains such as `example.com`. Copy `access_token` from the second response (valid for one hour) and send it as `Authorization: Bearer <token>`. `GET /me` returns your user id.
+
+### Seed demo data
+
+```bash
+docker compose exec api python -m scripts.seed <your-user-id>
 ```
 
-API log during check 1 (retries with backoff, run as a background task):
+This creates a demo contact form owned by you and prints its embed snippet. Without an argument it seeds for a placeholder owner that no real user can see.
+
+### Try the widget on a second origin
+
+Edit `site/index.html` and put your widget id in the script URL, then:
+
+```bash
+cd site && python3 -m http.server 5500 --bind 127.0.0.1
 ```
-WARNING:  notify attempt 1/3 failed for submission 26: mail server unreachable (forced)
-WARNING:  notify attempt 2/3 failed for submission 26: mail server unreachable (forced)
-WARNING:  notify attempt 3/3 failed for submission 26: mail server unreachable (forced)
+
+Open `http://localhost:5500`. The page is a different origin than the API (port 5500 vs 8000), so a successful submit proves CORS and preflight work.
+
+## API
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/health` | none | liveness |
+| GET | `/me` | owner | who am I (helper for finding your user id) |
+| POST | `/widgets` | owner | create widget (201) |
+| GET | `/widgets` | owner | list my widgets |
+| GET | `/widgets/{id}/manage` | owner | get one of my widgets (404 if not mine) |
+| PUT | `/widgets/{id}` | owner | replace widget, bumps `version` |
+| DELETE | `/widgets/{id}` | owner | delete widget (204) |
+| GET | `/widgets/{id}/snippet` | owner | the `<script>` line to paste |
+| GET | `/widgets/{id}/config` | public | form config, `ETag`, `Cache-Control: max-age=60`, 304 support |
+| GET | `/widget.v2.js` | public | versioned bundle, `max-age=31536000, immutable` |
+| OPTIONS | `/submissions` | public | CORS preflight (204) |
+| POST | `/submissions` | public | submit a form (201, 400, 404, 413, 422, 429) |
+| GET | `/dashboard/submissions` | owner | paginated submissions, `?widget_id=&limit=&offset=` |
+| GET | `/dashboard/stats` | owner | totals, per day, per widget, per country |
+| GET | `/dashboard/` | public page | simple HTML page; paste a token to load data |
+| POST | `/_test/geo/{a\|b}/{up\|down}`, `/_test/notify/{ok\|fail}` | mock mode only | failure switches for the proofs; 404 otherwise |
+
+Errors are always JSON: `{"error": "..."}` for public routes. Bad input returns a 4xx, never a 500.
+
+## Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `POSTGRES_PASSWORD`, `DATABASE_URL` | none | database access |
+| `SUPABASE_URL`, `SUPABASE_KEY` | none | verify owner tokens (anon key) |
+| `PUBLIC_BASE_URL` | `http://localhost:8000` | base URL in the embed snippet |
+| `GEO_MODE` | `mock` in compose | `mock` uses fake providers; `real` calls ip-api.com then ipapi.co |
+| `NOTIFY_MODE` | `console` | notifications are logged, not emailed |
+| `RATE_LIMIT_IP`, `RATE_LIMIT_WIDGET`, `RATE_WINDOW_SECONDS` | 10, 30, 60 | submission rate limits |
+
+Secrets live only in `.env` (git-ignored). `.env.example` has placeholders.
+
+## Tests
+
+```bash
+python3 -m venv venv && source venv/bin/activate
+pip install -r requirements.txt
+python -m pytest -q
 ```
 
-Failure alert (captured from the automated test, which forces the same failure):
+17 tests run without network, Supabase or a browser: CORS preflight, malformed (400), oversized (413) and wrong-shape (422) payloads, honeypot, geo fallback and degrade, notifier retries and alert, rate limiter recovery, field validation. They need a `.env` file because the app reads its settings at import.
 
-Command: `python -m pytest tests/test_notify.py -q -s -o log_cli=true -o log_cli_level=INFO`
+The `scripts/*.sh` files are live end to end probes against the running stack (`isolation`, `delivery`, `submission`, `abuse`, `geo`, `sideeffects`, `dashboard`). They log in as two test users, `freshtest2.user@gmail.com` and `tenantb.capstone@gmail.com` (throwaway accounts), so create those in your Supabase project or edit the emails. The `geo` and `sideeffects` probes need `GEO_MODE=mock`.
+
+## Requirements and evidence
+
+Every requirement has a pasted proof in [EVIDENCE.md](EVIDENCE.md). How each one is met:
+
+| Requirement | How |
+|---|---|
+| Authenticated CRUD, tenant isolation | Every owner query filters by `owner_id` taken from the verified token; other tenants get 404 |
+| Embed snippet, cached delivery, versioned bundle | `/snippet`, config with ETag and 304, `widget.v2.js` immutable |
+| Cross-origin submissions, preflight | explicit `OPTIONS` handler, CORS headers on every response including errors |
+| Validation, 4xx never 500 | size cap, manual JSON parse, Pydantic shape, per widget field rules |
+| Rate limiting, spam control | per IP and per widget limits with 429 and `Retry-After`; hidden honeypot returns a fake 201 and stores nothing |
+| Geo fallback chain | provider A, then B, then store without geo |
+| Safe side effects, background job, idempotency | notification runs after the response, 3 attempts with backoff, ALERT log; unique `(widget_id, idempotency_key)` index |
+| Persistence, migrations, indexes | Alembic migration with four indexes, applied automatically on container start |
+| Dashboard | owner only, aggregated in SQL, paginated |
+
+## Limitations
+
+- The rate limiter is in memory. Counts reset on restart and are not shared between servers. Redis would fix this. Fixed windows also allow a short burst across a window boundary.
+- Notification jobs run as in-process background tasks. If the process crashes mid retry, the job is lost. A real queue or a jobs table would fix this. Email is simulated by logging.
+- A retried request with the same `Idempotency-Key` still uses up a rate limit slot and a geo lookup before the duplicate is detected.
+- Behind a proxy, `request.client.host` may be the proxy address rather than the visitor. Forwarded headers are not handled.
+- The `/_test/*` routes are disabled outside `GEO_MODE=mock`, but they should be removed from any real deployment.
+- Owner login is Supabase's; there is no login UI. The dashboard page needs a pasted token.
+- If Supabase is unreachable, owner routes return 401 rather than 503.
+- Dashboard text is rendered with `textContent` to avoid XSS; the widget script does the same.
+- The probe scripts contain throwaway test account credentials for a practice Supabase project.
+- Everything runs locally: no real CDN, domain or hosting.
+
+## Project layout
+
 ```
-WARNING  uvicorn.error:notify.py:30 notify attempt 1/3 failed for submission 26: mail server unreachable (forced)
-WARNING  uvicorn.error:notify.py:30 notify attempt 2/3 failed for submission 26: mail server unreachable (forced)
-WARNING  uvicorn.error:notify.py:30 notify attempt 3/3 failed for submission 26: mail server unreachable (forced)
-ERROR    uvicorn.error:notify.py:34 ALERT: notification permanently failed for submission 26
-PASSED
-1 passed in 0.03s
+app/
+  routes/        HTTP layer
+  services/      business logic
+  repositories/  SQL
+  static/        widget.v2.js, dashboard.html
+migrations/      Alembic
+scripts/         probe scripts, seed.py
+site/            second-origin test page
+tests/           pytest suite
+docs/            design.md, evidence screenshots
+capstone.yaml    evaluator manifest
 ```
-The test also asserts the backoff schedule (1s then 2s) and that the function never raises.
-
-## 9. Automated tests
-
-Command: `python -m pytest -q`
-```
-17 passed, 1 warning in 1.67s
-```
-Covers: CORS preflight, malformed JSON (400), oversized (413), wrong shape (422), honeypot fake success, geo fallback and all-down degrade, private IPs skipped, notifier retry schedule and ALERT, rate limiter recovery, field validation.
-
-## 10. Dashboard API with tenant isolation
-
-Command: `bash scripts/dashboard_test.sh`
-```
-1 no token: 401
-2 A lists filtered: total 3, items 2, limit 2
-3 A stats: per_widget [('Dash test', 3)], countries Pakistan 3 / Unknown 1
-4 B asks for A's widget: total 0, items 0
-5 limit=100000: 422
-6 page: 200
-```
-Screenshot: `docs/evidence/dashboard.png`.
-
-## 11. Layered architecture
-
-PENDING. Run `find app -type f | sort` and paste the output. Rule to state: routes handle HTTP only, services hold logic, repositories are the only code that touches Postgres.
-
-## 12. Secrets clean
-
-PENDING. Run these and paste the output (both should print nothing):
-```
-git log --all --full-history -- .env
-git ls-files | grep -E "^\.env$"
-```
-`.env.example` is committed with placeholders only.
-
-## 13. Clean-clone run
-
-PENDING. Part D: clone the repo into a new folder, copy `.env.example` to `.env`, run `docker compose up`, and paste the result.
