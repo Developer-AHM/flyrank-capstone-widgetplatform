@@ -152,16 +152,53 @@ Screenshot: `docs/evidence/dashboard.png`.
 
 ## 11. Layered architecture
 
-PENDING. Run `find app -type f | sort` and paste the output. Rule to state: routes handle HTTP only, services hold logic, repositories are the only code that touches Postgres.
+Command: `find app -type f -not -path "*/__pycache__/*" | sort`
+```
+app/config.py
+app/db.py
+app/__init__.py
+app/main.py
+app/repositories/__init__.py
+app/repositories/submissions.py
+app/repositories/widgets.py
+app/routes/dashboard.py
+app/routes/delivery.py
+app/routes/deps.py
+app/routes/health.py
+app/routes/__init__.py
+app/routes/me.py
+app/routes/submissions.py
+app/routes/testhooks.py
+app/routes/widgets.py
+app/schemas.py
+app/services/auth.py
+app/services/dashboard.py
+app/services/geo.py
+app/services/__init__.py
+app/services/notify.py
+app/services/ratelimit.py
+app/services/submissions.py
+app/services/widgets.py
+app/static/dashboard.html
+app/static/widget.v2.js
+```
+
+Rules: routes handle HTTP only, services hold logic, repositories are the only code that touches Postgres.
+
+Check: SQL keywords outside `app/repositories/`, and `HTTPException` or `fastapi` imports in services and repositories:
+```
+No matches
+```
 
 ## 12. Secrets clean
 
-PENDING. Run these and paste the output (both should print nothing):
+Commands:
 ```
 git log --all --full-history -- .env
 git ls-files | grep -E "^\.env$"
+git grep -n -i -E "eyJ|service_role|supabase\.co" -- . ':!EVIDENCE.md' ':!README.md' ':!capstone.yaml' ':!docs' | head
 ```
-`.env.example` is committed with placeholders only.
+Output: all three print nothing. `.env` was never committed, is not tracked, and no token, service key or Supabase URL appears in committed code. `.env` is in `.gitignore`; `.env.example` contains placeholders only.
 
 ## 13. Clean-clone run
 
