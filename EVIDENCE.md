@@ -202,4 +202,30 @@ Output: all three print nothing. `.env` was never committed, is not tracked, and
 
 ## 13. Clean-clone run
 
-PENDING. Part D: clone the repo into a new folder, copy `.env.example` to `.env`, run `docker compose up`, and paste the result.
+## 13. Clean-clone run
+
+Steps (following README.md literally, in /tmp, outside the project):
+```
+git clone https://github.com/Developer-AHM/flyrank-capstone-widgetplatform.git
+cd flyrank-capstone-widgetplatform
+cp .env.example .env        # then filled in SUPABASE_URL, SUPABASE_KEY, POSTGRES_PASSWORD, DATABASE_URL
+docker compose up --build
+```
+
+Run on an empty database volume (`Volume ..._pgdata Created`). API log:
+```
+api-1  | Running upgrade  -> 4efe1cb404f8, create widgets and submissions
+api-1  | Uvicorn running on http://0.0.0.0:8000
+```
+
+Checks from a second terminal:
+```
+curl -i http://localhost:8000/health                       -> 200 OK {"status":"ok"}
+curl -s -X POST http://localhost:8000/_test/notify/ok      -> {"fail":false}   (mock mode active in the container)
+docker compose exec api python -m scripts.seed             -> seeded widget: w_8927ddff38
+(paste the /me result here)
+```
+
+Timing: 10:31:40 to 10:31:54, about 14 seconds. This used Docker's layer cache on my machine. The first cold build on this machine took about 250 seconds (image download plus pip install), so a first run on a new machine should take a few minutes plus Docker and Supabase setup.
+
+Note: an earlier clone run reused my existing database volume (same folder name, so same Compose project name), so no migration ran; it was repeated after `docker compose down -v` to prove the empty-database case above.
